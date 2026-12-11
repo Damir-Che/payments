@@ -1,0 +1,203 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    name: Бэкенд — стиль и тесты
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: subscriptions_test
+        ports:
+          - 5432:5432
+        # Шаги не начнутся, пока база реально не начнёт отвечать.
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Установить зависимости
+        run: pip install -r requirements-dev.txt
+
+      - name: Проверить стиль
+        run: ruff check .
+
+      - name: Проверить форматирование
+        run: ruff format --check .
+
+      - name: Прогнать тесты
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/subscriptions_test
+          ENV: test
+        run: pytest -v
+
+      - name: Проверить, что миграции не разошлись с моделями
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:password@localhost:5432/subscriptions_test
+        run: alembic check
+
+  admin:
+    name: Админка — стиль, типы и сборка
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: admin
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Установить зависимости
+        run: npm ci
+
+      - name: Проверить стиль
+        run: npm run lint
+
+      - name: Проверить типы
+        run: npm run typecheck
+
+      - name: Собрать
+        run: npx vite build
+
+      - name: Убедиться, что демонстрационные пароли не уехали в сборку
+        # Проверка, которая не может упасть, хуже отсутствующей: она создаёт видимость
+        # контроля. Эти грабли здесь уже случались дважды, поэтому образцы подобраны
+        # по тому, как выглядит **минифицированный** бандл, а не исходник:
+        #   * пробелов после двоеточия там нет, поэтому "password: 'admin'" не совпадёт
+        #     никогда — ищем слитное написание в обеих кавычках;
+        #   * подсказка с паролем и предзаполнение формы живут в разных местах
+        #     (pages/login/index.tsx) и могут уехать по отдельности, поэтому ищется
+        #     и то и другое.
+        # Ниже проверяется и сама проверка: на заведомо «плохой» строке она обязана падать.
+        run: |
+          set -euo pipefail
+          patterns=("по умолчанию admin" "password:'admin'" 'password:"admin"' "login:'admin'" 'login:"admin"')
+
+          # Возвращает 0, если хоть один образец нашёлся, — как это делает сам grep.
+          has_secrets() {
+            local where="$1" found=1
+            for pattern in "${patterns[@]}"; do
+              if grep -riqF -- "$pattern" "$where"; then
+                echo "    нашлось: $pattern"
+                found=0
+              fi
+            done
+            return $found
+          }
+
+          # Сначала проверяется сама проверка: на заведомо плохом бандле она обязана
+          # сработать на каждом образце. Иначе шаг останется зелёным просто потому,
+          # что искать он уже ничего не умеет.
+          echo "Проверяю, что образцы вообще способны сработать:"
+          mkdir -p /tmp/canary
+          cat > /tmp/canary/bundle.js <<'CANARY'
+          e={login:"admin",password:"admin"},t={login:'admin',password:'admin'}
+          // Локальный запуск: по умолчанию admin / admin
+          CANARY
+          for pattern in "${patterns[@]}"; do
+            if ! grep -riqF -- "$pattern" /tmp/canary; then
+              echo "    образец не срабатывает даже на плохом бандле: $pattern"
+              exit 1
+            fi
+          done
+          echo "    все образцы рабочие"
+
+          echo "Проверяю продовый бандл:"
+          if has_secrets dist/; then
+            echo "В продовом бандле остались демонстрационные учётные данные"
+            exit 1
+          fi
+          echo "    чисто"
+
+  stack:
+    name: Контейнеры — запуск и деплой-конфиг
+    runs-on: ubuntu-latest
+
+    # Самая хрупкая и наименее переносимая часть проекта была единственной без проверки.
+    # Именно поэтому deploy/render.yaml однажды оказался нерабочим: он ни разу не выполнялся.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Поднять весь стек одной командой
+        run: docker compose up --build -d --wait --wait-timeout 300
+
+      - name: Убедиться, что сервис отвечает и видит базу
+        run: |
+          curl -fsS http://localhost:8000/health/ready
+          curl -fsS -o /dev/null http://localhost:5173/
+
+      - name: Прогнать сценарий из задания через живой стек
+        run: bash ./scripts/demo_webhook.sh http://localhost:8000
+
+      - name: Проверить, что настройки из deploy/render.yaml дают рабочий старт
+        run: |
+          # Конфиг для прода нельзя проверить только чтением: приложение отказывается
+          # подниматься с локальными послаблениями, и одна забытая строка превращает
+          # деплой в краш-луп.
+          #
+          # Переменные вычитываются из самого render.yaml, а не переписываются сюда руками.
+          # Ручной список был третьей копией одних и тех же значений и расходился молча:
+          # добавляешь новую проверку в охранника, дописываешь значение в render.yaml,
+          # а здесь остаётся вчерашний набор — и шаг остаётся зелёным ровно в том случае,
+          # ради которого он написан.
+          pip install --quiet pyyaml
+          python3 - <<'PY' > render.env
+          import yaml
+
+          service = yaml.safe_load(open("deploy/render.yaml"))["services"][0]
+          for var in service["envVars"]:
+              key = var["key"]
+              if "value" in var:
+                  print(f"{key}={var['value']}")
+              elif var.get("generateValue"):
+                  # Render подставит сюда случайную строку; для проверки важна только длина.
+                  print(f"{key}=generated-value-long-enough")
+              # fromDatabase пропускается: строку подключения даёт сама платформа.
+          PY
+          cat render.env
+          # Без этой строки шаг зелёный ровно в том случае, ради которого написан:
+          # охранник настроек выполняется только при ENV=production, и если эта строка
+          # пропадёт из render.yaml, подхватится ENV из docker-compose.yml, проверка
+          # не отработает, а шаг отчитается об успехе.
+          grep -qx 'ENV=production' render.env || { echo "в render.yaml нет ENV=production"; exit 1; }
+          ENV_ARGS=()
+          while IFS= read -r line; do ENV_ARGS+=(-e "$line"); done < render.env
+          docker compose run --rm --no-deps --entrypoint python "${ENV_ARGS[@]}" \
+            api -c "from app.core.config import Settings; Settings(); print('конфиг прода валиден')"
+
+      - name: Показать логи, если что-то упало
+        if: failure()
+        run: docker compose logs --tail 100
+
+      - name: Погасить
+        if: always()
+        run: docker compose down -v

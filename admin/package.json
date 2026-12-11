@@ -1,0 +1,39 @@
+{
+  "name": "subscription-payments-admin",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx,.cjs && prettier --check .",
+    "format": "prettier --write . && eslint . --ext .ts,.tsx,.cjs --fix"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.3.7",
+    "@refinedev/antd": "^5.37.6",
+    "@refinedev/core": "^4.47.1",
+    "@refinedev/react-router-v6": "^4.5.11",
+    "antd": "^5.17.4",
+    "axios": "^1.7.2",
+    "dayjs": "^1.11.11",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.23.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "eslint": "^8.57.1",
+    "eslint-config-prettier": "^9.1.2",
+    "eslint-plugin-react-hooks": "^4.6.2",
+    "prettier": "^3.9.6",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.11"
+  }
+}

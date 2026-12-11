@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+node_modules/
+dist/
+
+.env
+.env.local
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Внутренний рабочий документ, заказчику не уходит.
+PLAN.md
+
+# Настройки временного публичного стенда, заказчику не уходят.
+docker-compose.override.yml

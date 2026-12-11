@@ -1,0 +1,74 @@
+# Развёртывание на Render одним файлом.
+#
+# Render читает этот файл при подключении репозитория (Blueprint) и поднимает всё сам:
+# базу и приложение. Отдельно настраивать ничего не нужно.
+#
+# После деплоя доступны:
+#   https://<имя-сервиса>.onrender.com/health — проверка живости
+#   https://<имя-сервиса>.onrender.com/health/ready — она же вместе с проверкой базы
+#
+# Swagger здесь выключен намеренно (DOCS_ENABLED=false): наружу это карта всех ручек.
+# Посмотреть его можно локально — там он включён по умолчанию.
+#
+# Миграции накатываются на старте контейнера (backend/entrypoint.sh), отдельного шага нет.
+#
+# Здесь сервис уезжает в интернет, поэтому настройки отличаются от локальных:
+# подпись включена, демо-пользователи не заводятся. Локальные послабления существуют
+# ради того, чтобы эндпоинт дёргался curl'ом сразу после запуска, и в интернете
+# превращаются в открытую выдачу подписок кому угодно, кто знает адрес.
+# Приложение это проверяет само и с ENV=production такими настройками не поднимется.
+#
+# Секрет подписи Render генерирует и хранит у себя. Тот же секрет нужно прописать
+# на стороне банка — до этого уведомления будут отбиваться с 401, и это правильно:
+# лучше отказ, чем открытый эндпоинт.
+
+databases:
+  - name: subscriptions-db
+    databaseName: subscriptions
+    user: subscriptions
+    plan: free
+
+services:
+  - type: web
+    name: subscription-payments-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health/ready
+    envVars:
+      # Render отдаёт строку подключения в формате postgresql://. Приложение само приводит
+      # её к postgresql+asyncpg:// (app/core/config.py), поэтому править ничего не нужно.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: subscriptions-db
+          property: connectionString
+      - key: ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      # Демо-пользователи не заводятся: известный заранее user_id избавляет от подбора.
+      - key: SEED_DEMO_DATA
+        value: "false"
+      # Токен и пароль админки генерируются Render'ом и нигде не хранятся в открытом виде.
+      - key: ADMIN_TOKEN
+        generateValue: true
+      # Логин не «admin»: приложение отказывается подниматься в проде со значениями
+      # по умолчанию, и логин здесь такое же значение по умолчанию, как пароль.
+      - key: ADMIN_LOGIN
+        value: operator
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: WEBHOOK_SIGNATURE_ENABLED
+        value: "true"
+      - key: WEBHOOK_SIGNATURE_SECRET
+        generateValue: true
+      # Swagger и схема API наружу не отдаются: это подробная карта всех ручек вместе
+      # с примером входа. Локально она нужна, здесь — нет.
+      - key: DOCS_ENABLED
+        value: "false"
+      # Render заворачивает трафик через свой прокси и сам переписывает X-Forwarded-For,
+      # поэтому здесь заголовку можно верить. Без прокси его читать нельзя: он целиком
+      # под контролем отправителя, и в журнал попадал бы адрес, который выбрал клиент.
+      - key: TRUST_PROXY_HEADERS
+        value: "true"

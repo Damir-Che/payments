@@ -1,0 +1,21 @@
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Сырое тело уведомления в раскрытой строке: моноширинный шрифт и перенос длинных значений,
+   чтобы таблица не разъезжалась по горизонтали.
+
+   Высоту здесь не задаём: её выставляет сам компонент, и второе число в этом файле
+   всё равно ничего не значило бы — инлайновый стиль сильнее. */
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+}
+
+/* Горизонтальная прокрутка задаётся самой таблицей через scroll={{ x }}: только так
+   работают липкие колонки. Внешний overflow на обёртке их ломал — колонка действий
+   уезжала за край ровно там, где должна была оставаться на виду. */

@@ -1,0 +1,53 @@
+[project]
+name = "subscription-payments"
+version = "1.0.0"
+description = "Обработка банковских уведомлений об оплате подписки"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "structlog>=24.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # кириллица в строках и комментариях — это норма для проекта
+
+[tool.ruff.lint.per-file-ignores]
+"alembic/versions/*" = ["E501"]
+# Исключения для tests/* здесь нет намеренно: правило S101 (assert) относится к набору
+# flake8-bandit, который в select не включён. Если он понадобится — сначала добавить "S".
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+# Глушится точечно, а не оптом: ignore::DeprecationWarning целиком прячет ровно те
+# предупреждения, ради которых обновляют зависимости.
+filterwarnings = [
+    "ignore::DeprecationWarning:asyncpg.*",
+    "ignore::DeprecationWarning:pytest_asyncio.*",
+]

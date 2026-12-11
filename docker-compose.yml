@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: subscriptions
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      # 5433 снаружи, 5432 внутри. Порт наружу нужен только для psql с хоста и для тестов:
+      # приложение ходит к базе по имени сервиса внутри сети compose. А вот занят 5432
+      # у бэкенд-инженера почти всегда, и «docker compose up» упиралось в «port is already
+      # allocated» на единственной команде запуска из README.
+      #
+      # Адрес 127.0.0.1 указан явно и это не украшение. Без него docker публикует порт
+      # на всех интерфейсах и сам прописывает правило в iptables, то есть в обход ufw:
+      # база с паролем из docker-compose оказывается открыта в интернет, а по такому
+      # адресу её находят за часы. Локальному psql и тестам хватает петлевого интерфейса.
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      # Приложение стартует только после того, как база реально начнёт отвечать.
+      # Без этого миграции при первом запуске падают на «connection refused».
+      test: ["CMD-SHELL", "pg_isready -U postgres -d subscriptions"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    # Та же политика, что у остальных двух сервисов. Без неё после перезагрузки машины
+    # поднимались бы api и admin, а база — нет, и оба упирались бы в отсутствующий Postgres.
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:password@postgres:5432/subscriptions
+      # Локальный запуск, а не прод: пароли здесь стоят демонстрационные, подпись выключена,
+      # демо-пользователи заводятся. С ENV=production приложение с такими настройками
+      # намеренно не поднимется — см. refuse_unsafe_production в app/core/config.py.
+      ENV: development
+      LOG_LEVEL: INFO
+      ADMIN_TOKEN: local-dev-token
+      ADMIN_LOGIN: admin
+      ADMIN_PASSWORD: admin
+      # Заводит пользователей 42, 43, 44, чтобы пример из Swagger работал сразу после запуска.
+      SEED_DEMO_DATA: "true"
+      # Проверка подписи выключена, чтобы эндпоинт дёргался из Swagger и curl без настройки.
+      # Как включить — описано в README.
+      WEBHOOK_SIGNATURE_ENABLED: "false"
+      # Три адреса, как в дефолте кода и в .env.example. 127.0.0.1 выкидывать нельзя:
+      # открыть панель по нему — обычная привычка, и без него вход молча не сработает,
+      # потому что браузер пришлёт Origin, которого нет в списке.
+      CORS_ORIGINS: '["http://localhost:5173","http://localhost:3000","http://127.0.0.1:5173"]'
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: ./admin
+      args:
+        # Бандл собирается в браузер, поэтому адрес API берётся тот, по которому
+        # до него достучится браузер, а не имя сервиса внутри сети compose.
+        VITE_API_URL: http://localhost:8000
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
